@@ -1,0 +1,3 @@
+#!/bin/sh
+export R2_MANAGER_DATA_DIR=/var/lib/r2-manager
+exec /usr/bin/node /opt/r2-manager/mcp.mjs

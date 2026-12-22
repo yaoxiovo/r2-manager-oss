@@ -1,0 +1,23 @@
+[Unit]
+Description=R2 account manager and virtual pool scheduler
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/r2-manager
+Environment=R2_MANAGER_DATA_DIR=/var/lib/r2-manager HOME=/tmp
+EnvironmentFile=/etc/r2-manager/runtime.env
+ExecStart=/usr/bin/node /opt/r2-manager/server.mjs
+Restart=on-failure
+RestartSec=3
+StateDirectory=r2-manager
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

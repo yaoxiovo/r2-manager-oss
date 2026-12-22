@@ -1,0 +1,12 @@
+node_modules/
+.r2-data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.key
+.env
+*.env
+!*.env.example
+deploy/*dns*.json
+*.log
+.DS_Store

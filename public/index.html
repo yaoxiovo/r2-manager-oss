@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="管理多个 Cloudflare R2 账号，串联为虚拟存储池并通过本地 Agent 调用。">
+  <title>R2 账号管理</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header><div class="bar"><a class="brand" href="/"><span class="mark" aria-hidden="true">R2</span> R2 账号管理</a><div class="bar-actions"><a href="#dispatch-section" class="quiet nav-link">调度中心</a><a id="public-docs-link" href="/docs" target="_blank" rel="noopener" class="quiet nav-link" hidden>对外文档</a><button id="agent" class="quiet">Agent 接入</button><button id="logout" class="quiet" hidden>退出</button></div></div></header>
+  <main>
+    <section class="heading"><div><h1>R2 账号</h1><p>添加凭据、监测免费余量，并将多个 R2 账号串联为自动切换的虚拟存储池。</p></div><button id="add" class="primary">＋ 添加账号</button></section>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <section id="capacity-alerts" class="alerts" role="alert" aria-live="polite" hidden></section>
+    <div class="layout">
+      <section class="panel" aria-labelledby="accounts-title">
+        <div class="panel-head"><h2 id="accounts-title">账号列表</h2><div class="panel-actions"><span id="count" class="count"></span><button id="refresh-all" type="button" class="compact">刷新全部</button></div></div>
+        <div id="capacity-summary" class="capacity-summary" role="status" aria-live="polite" hidden></div>
+        <ul id="accounts" class="accounts"></ul>
+        <div id="empty" class="empty" hidden><strong>还没有 R2 账号</strong><p>准备好 Account ID 和 R2 S3 密钥后，就可以添加第一个账号。</p></div>
+      </section>
+      <section class="panel" aria-labelledby="detail-title">
+        <div class="panel-head"><h2 id="detail-title">账号详情</h2></div>
+        <div id="unselected" class="empty"><p>选择一个账号，查看配置和桶内对象。</p></div>
+        <div id="detail" class="detail" hidden>
+          <div class="identity"><div><h3 id="label"></h3><code id="alias"></code></div><button id="edit">编辑</button></div>
+          <dl>
+            <div><dt>Account ID</dt><dd id="accountId"></dd></div>
+            <div><dt>辖区</dt><dd id="jurisdiction"></dd></div>
+            <div class="wide-dt"><dt>调度池配置</dt><dd id="dispatch-info"></dd></div>
+          </dl>
+          <section class="capacity" aria-labelledby="capacity-title">
+            <div class="identity"><div class="capacity-head"><h3 id="capacity-title">免费存储余量估算</h3><span id="capacity-badge" class="pill" hidden></span></div><button id="refresh-capacity" type="button">刷新</button></div>
+            <div id="capacity-bar" class="capacity-bar" hidden><div id="capacity-fill" class="capacity-fill"></div><span class="capacity-limit" title="9.9 GB 写入保护线（保留 100 MB 安全空间）"></span></div>
+            <p id="capacity-result" role="status" aria-live="polite">点击刷新查询账号用量。</p>
+            <p id="capacity-meta" class="capacity-note" hidden></p>
+            <p class="capacity-note">按当前 Standard 存储用量估算。保留 100 MB 安全空间：已用达到 9 GB 提醒告急，达到或超过 9.9 GB 自动锁定写入，空出降至 9.9 GB 以下自动恢复。账单按每日峰值计算 GB-month，指标可能有延迟。</p>
+          </section>
+          <div class="actions"><button id="test" class="primary">验证连接</button><button id="buckets">列出桶</button><button id="remove" class="danger">移除账号</button></div>
+          <div id="buckets-list" class="actions"></div>
+          <form id="objects"><label>桶<input name="bucket" placeholder="使用默认桶"></label><label>对象前缀<input name="prefix" placeholder="例如 uploads/"></label><button>查看对象</button></form>
+          <div id="result" role="status" aria-live="polite"></div><ul id="object-list" class="objects"></ul><button id="next" hidden>下一页</button>
+        </div>
+      </section>
+    </div>
+
+    <section id="dispatch-section" class="panel dispatch-panel" aria-labelledby="dispatch-title">
+      <div class="panel-head dispatch-head">
+        <div>
+          <h2 id="dispatch-title">多账号串联调度中心</h2>
+          <p class="subhead">按分组管理虚拟存储池，写入自动跳过 9.9 GB 锁写或余量不足账号，读取与删除按逻辑键自动寻址。</p>
+        </div>
+        <div class="panel-actions dispatch-controls">
+          <label class="inline-field"><span>存储池</span><select id="pool-select"></select></label>
+          <label class="inline-field"><span>写入策略</span><select id="pool-strategy"><option value="sequential">顺序串联填满</option><option value="most_free">最大余量优先</option></select></label>
+          <button id="pool-public-toggle" type="button" class="compact">公开读取：关闭</button>
+          <button id="refresh-dispatch" type="button" class="compact">刷新调度</button>
+        </div>
+      </div>
+      <div class="dispatch-body">
+        <div id="dispatch-notice" role="status" aria-live="polite"></div>
+        <div class="kpi-grid">
+          <div class="kpi"><span class="kpi-label">当前主写账号</span><strong id="kpi-active">-</strong><span id="kpi-active-sub" class="kpi-sub"></span></div>
+          <div class="kpi"><span class="kpi-label">可用 / 启用账号</span><strong id="kpi-nodes">0 / 0</strong><span id="kpi-nodes-sub" class="kpi-sub"></span></div>
+          <div class="kpi"><span class="kpi-label">池总安全可写余量</span><strong id="kpi-writable">-</strong><span id="kpi-writable-sub" class="kpi-sub"></span></div>
+          <div class="kpi"><span class="kpi-label">已索引逻辑对象</span><strong id="kpi-objects">0 个</strong><span id="kpi-objects-sub" class="kpi-sub"></span></div>
+        </div>
+
+        <section class="dispatch-block" aria-labelledby="chain-title">
+          <div class="block-head"><h3 id="chain-title">串联调度链路</h3><span id="chain-hint" class="muted-text"></span></div>
+          <ul id="chain-list" class="chain-list"></ul>
+          <p id="chain-empty" class="muted-text" hidden>当前存储池内暂无账号。编辑账号并勾选「加入自动调度池」且填写默认桶即可启用串联。</p>
+        </section>
+
+        <div class="dispatch-grid">
+          <section class="dispatch-block" aria-labelledby="routing-title">
+            <div class="block-head"><h3 id="routing-title">选号试算与逻辑对象路由</h3></div>
+            <form id="pick-form" class="inline-form">
+              <label>逻辑键（可选）<input name="logicalKey" placeholder="例如 media/2026/a.webp"></label>
+              <label>预估大小 (MB)<input name="sizeMb" type="number" min="0" step="0.1" placeholder="0"></label>
+              <button type="submit" class="primary">模拟选号</button>
+            </form>
+            <div id="pick-result" class="pick-result" role="status" aria-live="polite" hidden></div>
+
+            <form id="pool-objects-form" class="inline-form pool-objects-form">
+              <label>逻辑键前缀<input name="prefix" placeholder="如 orig/"></label>
+              <label>类型<select name="mediaType"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option><option value="document">文档</option><option value="other">其他</option></select></label>
+              <label>标签<input name="tag" placeholder="如 4k"></label>
+              <button type="submit">查询</button>
+            </form>
+            <div id="pool-objects-status" class="muted-text" role="status" aria-live="polite"></div>
+            <ul id="pool-objects-list" class="vobjects"></ul>
+            <button id="pool-objects-next" type="button" hidden>加载更多</button>
+          </section>
+
+          <section class="dispatch-block" aria-labelledby="logs-title">
+            <div class="block-head"><h3 id="logs-title">调度与故障转移日志</h3><button id="refresh-logs" type="button" class="compact">刷新日志</button></div>
+            <ul id="dispatch-logs" class="logs"></ul>
+            <p id="logs-empty" class="muted-text" hidden>暂无调度日志。</p>
+          </section>
+        </div>
+
+        <section class="dispatch-block keys-block" aria-labelledby="keys-title">
+          <div class="block-head">
+            <h3 id="keys-title">对外服务 API Key（<code id="keys-origin">/v1/*</code>）</h3>
+            <span class="muted-text">密钥仅创建时显示一次明文，服务端仅保存 SHA-256 哈希</span>
+          </div>
+          <form id="key-form" class="inline-form key-form">
+            <label>名称<input name="name" maxlength="80" required placeholder="例如 媒体库后端"></label>
+            <label>授权池<input name="poolScope" maxlength="40" value="*" placeholder="* 表示全部池"></label>
+            <label>权限<select name="permissions"><option value="read,write,delete">读写删 (全部)</option><option value="read,write">仅读写</option><option value="read">仅只读</option></select></label>
+            <button type="submit" class="primary">生成密钥</button>
+          </form>
+          <div id="new-key-box" class="new-key-box" hidden>
+            <p><strong>新 API Key 已生成（仅展示一次，请立即保存）：</strong></p>
+            <div class="new-key-row"><code id="new-key-token"></code><button id="copy-new-key" type="button" class="compact primary">复制密钥</button></div>
+          </div>
+          <ul id="api-keys-list" class="vobjects"></ul>
+          <p id="keys-empty" class="muted-text" hidden>尚未创建对外 API Key。</p>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="profile-dialog">
+    <form id="profile" autocomplete="off">
+      <div class="dialog-head"><h2 id="profile-title">添加账号</h2><button type="button" data-close aria-label="关闭">×</button></div>
+      <div class="fields">
+        <label>显示名称<input name="label" maxlength="80" required placeholder="例如 生产存储"></label>
+        <label>Agent 别名<input name="alias" maxlength="40" required pattern="[a-z0-9][a-z0-9_\-]{0,39}" placeholder="例如 production"></label>
+        <label class="wide">Cloudflare Account ID<input name="accountId" maxlength="32" required pattern="[0-9a-fA-F]{32}"></label>
+        <label>辖区<select name="jurisdiction"><option value="">默认</option><option value="eu">EU</option><option value="fedramp">FedRAMP</option><option value="us">US</option></select></label>
+        <label>默认桶<input name="bucket" maxlength="63" placeholder="留空使用默认桶"></label>
+        <label class="wide">Access Key ID<input name="accessKeyId" maxlength="256" required autocomplete="off"></label>
+        <label class="wide">Secret Access Key<input name="secretAccessKey" type="password" maxlength="256" required autocomplete="new-password"></label>
+        <label class="wide">Cloudflare API Token（可选）<input name="metricsToken" type="password" maxlength="256" autocomplete="new-password" aria-describedby="metrics-hint"><span id="metrics-hint">用于查询整个账号的存储量，需要该账号的 R2 读取权限。</span></label>
+        <div class="wide dispatch-fieldset">
+          <label class="checkbox-label"><input name="dispatchEnabled" type="checkbox"><span>加入自动调度池（需配置默认桶，默认关闭以防误写独立业务桶）</span></label>
+          <div class="fields">
+            <label>调度分组<input name="poolGroup" maxlength="40" pattern="[a-z0-9][a-z0-9_\-]{0,39}" placeholder="default"></label>
+            <label>调度优先级<input name="dispatchPriority" type="number" min="0" max="9999" step="1" placeholder="100"></label>
+          </div>
+        </div>
+      </div>
+      <p id="profile-error" role="alert"></p><div class="actions"><button type="submit" class="primary">保存账号</button><button type="button" data-close>取消</button></div>
+    </form>
+  </dialog>
+  <dialog id="agent-dialog"><div class="dialog-head"><h2>连接本地 Agent</h2><button data-close aria-label="关闭">×</button></div><p>在运行 R2 管理器的机器上，将 MCP 注册到支持 Stdio MCP 的客户端。</p><pre id="command">codex mcp add r2-manager -- /path/to/r2-manager/deploy/mcp</pre><button id="copy" class="primary">复制命令</button><p id="copy-status" role="status"></p><p>注册后可调用 <code>r2_accounts</code> / <code>r2_capacity</code> 查看账号与余量，或直接通过 <code>r2_pool_status</code>、<code>r2_pool_put_url</code>、<code>r2_pool_get_url</code>、<code>r2_pool_objects</code>、<code>r2_pool_delete</code> 使用多账号虚拟存储池。</p></dialog>
+</body>
+</html>

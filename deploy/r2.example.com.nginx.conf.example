@@ -1,0 +1,24 @@
+server {
+    listen 80;
+    server_name r2.example.com;
+    return 301 https://r2.example.com$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name r2.example.com;
+
+    ssl_certificate /etc/r2-manager/tls/r2-fullchain.pem;
+    ssl_certificate_key /etc/r2-manager/tls/r2-privkey.pem;
+
+    client_max_body_size 16m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8797;
+        proxy_http_version 1.1;
+        proxy_set_header Host r2.example.com;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+    }
+}

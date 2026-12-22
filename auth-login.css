@@ -1,0 +1,18 @@
+:root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; color: #edf2ee; background: #101312; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; justify-items: center; align-items: start; padding: clamp(26px, 9vh, 90px) 14px; }
+main { width: min(100%, 440px); text-align: center; }
+.identity { display: flex; align-items: center; justify-content: center; gap: 11px; }
+strong { background: #8fe2ac; color: #102418; border-radius: 8px; display: grid; width: 34px; height: 34px; place-items: center; font: 700 20px ui-monospace, monospace; }
+h1 { margin: 0; font-size: clamp(20px, 5vw, 25px); letter-spacing: -.03em; }
+p { color: #a4b2a8; min-height: 24px; margin: 12px 0 8px; }
+iframe { width: 100%; min-height: 190px; border: 0; color-scheme: normal; display: block; margin: 0 auto 10px; }
+iframe[hidden] { display: none; }
+a { color: #8fe2ac; text-decoration: none; padding: 5px; }
+a:focus-visible { outline: 2px solid #8fe2ac; outline-offset: 2px; }
+.token-form { display: grid; gap: 10px; margin-top: 16px; }
+.token-form input { width: 100%; padding: 11px 13px; border-radius: 9px; border: 1px solid #2f3b35; background: #181d1b; color: #edf2ee; font: inherit; }
+.token-form input:focus { outline: 2px solid #8fe2ac; outline-offset: 1px; border-color: #8fe2ac; }
+.token-form button { padding: 11px 14px; border-radius: 9px; border: 0; background: #8fe2ac; color: #102418; font: 600 15px/1.2 system-ui, sans-serif; cursor: pointer; }
+.token-form button:hover { filter: brightness(1.05); }
+.error { color: #ff9a92; }

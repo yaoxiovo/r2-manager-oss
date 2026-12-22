@@ -1,0 +1,29 @@
+{
+  "name": "r2-manager",
+  "version": "1.0.0",
+  "description": "Multi-account Cloudflare R2 manager, virtual storage pool scheduler, public gateway, and MCP server",
+  "author": "瑶佳乐 (Yao Jiale)",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "keywords": [
+    "cloudflare",
+    "r2",
+    "s3",
+    "storage-pool",
+    "mcp",
+    "fastify"
+  ],
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
+    "@aws-sdk/s3-request-presigner": "^3.1179.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "fastify": "^5.12.8",
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  }
+}

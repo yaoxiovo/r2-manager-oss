@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="R2 多账号串联存储池统一对外服务文档站。">
+  <title>文档站 · R2 统一存储服务</title>
+  <link rel="stylesheet" href="/docs/style.css?v=2">
+  <script src="/docs/app.js?v=2" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/docs"><span class="mark" aria-hidden="true">R2</span><span>R2 Pool 服务文档</span></a>
+      <nav class="topbar-links" aria-label="快捷链接">
+        <a href="/docs/openapi.json" target="_blank" rel="noopener">OpenAPI JSON</a>
+        <a href="/healthz" target="_blank" rel="noopener">健康状态</a>
+        <a href="{{ADMIN_ORIGIN}}/" target="_blank" rel="noopener" class="primary-link">进入管理台</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" aria-label="文档目录">
+      <div class="sidebar-group">
+        <p class="sidebar-title">快速上手</p>
+        <a href="#overview">服务概览与架构</a>
+        <a href="#capacity">容量保护与写锁机制</a>
+      </div>
+      <div class="sidebar-group">
+        <p class="sidebar-title">对外服务接口</p>
+        <a href="#object-delivery">统一对象读取（CDN 缓存）</a>
+        <a href="#auth">API Key 鉴权</a>
+        <a href="#api-endpoints">REST API 参考 (/v1)</a>
+        <a href="#media-library">媒体库索引与请求指南</a>
+        <a href="#playground">命令生成器</a>
+        <a href="#errors">状态码说明</a>
+      </div>
+      <div class="sidebar-group">
+        <p class="sidebar-title">Agent 集成</p>
+        <a href="#mcp">本地 MCP 工具列表</a>
+      </div>
+    </aside>
+
+    <main class="content">
+      <section id="overview" class="hero">
+        <div class="badges">
+          <span class="badge accent">CDN 友好缓存头</span>
+          <span class="badge">多 R2 账号串联</span>
+          <span class="badge">100 MB 安全空间保护</span>
+        </div>
+        <h1>R2 统一对外存储服务</h1>
+        <p class="lead">将多个 Cloudflare R2 免费账号串联为按分组隔离的虚拟存储池，通过统一入口 <code>{{PUBLIC_ORIGIN}}</code> 对外提供对象读取与自动调度写入 API，管理操作独立隔离于 <code>{{ADMIN_ORIGIN}}</code>。</p>
+
+        <div class="cards">
+          <div class="card">
+            <h3>统一对外入口</h3>
+            <code>{{PUBLIC_ORIGIN}}</code>
+            <p>可前置任意 CDN / 反向代理；提供 <code>/docs</code> 文档站、<code>/o/{pool}/{key}</code> 对象分发与 <code>/v1/*</code> 外部调度 API。</p>
+          </div>
+          <div class="card">
+            <h3>独立管理后台</h3>
+            <code>{{ADMIN_ORIGIN}}</code>
+            <p>受管理员访问口令或可选 SSO 保护；管理 R2 账号凭据、实时余量、存储池策略、公开读开关与对外 API Key。</p>
+          </div>
+          <div class="card">
+            <h3>逻辑键自动路由</h3>
+            <code>(pool, logicalKey) → R2</code>
+            <p>本地 SQLite 记录逻辑键与实际账号/桶的映射；写入自动跳过满载锁写账号，读取与删除自动精准寻址。</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="capacity">
+        <h2>容量保护与 9.9 GB 写锁机制</h2>
+        <p>每个 Cloudflare 账号的 R2 免费额度为 <strong>10 GB-month（Standard 存储）</strong>。系统按 Cloudflare Account ID 去重统计，默认保留 <strong>100 MB 安全空间</strong>，避免超出免费额度产生账单：</p>
+        <p>每次签发上传链接前，调度中心会核对 Cloudflare 账户用量、存储桶对象和未完成分片，以账户统计与对象盘点中的较高用量计算余量。已签发的上传会预留所需空间。容量不足、已锁写或无法校验的节点会被跳过，已有的分段上传会在原节点校验后续传。</p>
+        <div class="table-wrap"><table>
+          <thead>
+            <tr><th>用量区间</th><th>状态</th><th>行为说明</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>0 ~ 9 GB</code></td><td><span class="tag ok">正常可写</span></td><td>按存储池策略（顺序串联填满 / 最大余量优先）正常参与写入调度。</td></tr>
+            <tr><td><code>9 ~ 9.9 GB</code></td><td><span class="tag warn">容量告急</span></td><td>管理台与余量接口触发告急提醒。余量足以容纳请求中的文件时仍可写入。</td></tr>
+            <tr><td><code>≥ 9.9 GB</code></td><td><span class="tag danger">写入已锁定</span></td><td>自动禁止生成 PUT 写入链接（返回 <code>423</code>），调度池自动切换至下一个可用账号；<code>GET</code> 读取与 <code>DELETE</code> 删除不受影响。</td></tr>
+            <tr><td>清理后 <code>&lt; 9.9 GB</code></td><td><span class="tag ok">自动恢复</span></td><td>刷新余量或下一次写入校验检测到用量回落至 9.9 GB 以下时，自动解除写锁并恢复参与调度。</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section id="object-delivery">
+        <h2>统一对象读取（CDN 缓存友好）</h2>
+        <p>所有通过调度池写入的对象均可通过统一域名直接读取，无需关心文件实际落盘在哪个 R2 账号或桶中：</p>
+        <div class="code-wrap">
+          <div class="code-head"><span>对象读取地址格式</span><button class="copy-btn" data-copy="{{PUBLIC_ORIGIN}}/o/{pool}/{logicalKey}">复制</button></div>
+          <pre><code>GET {{PUBLIC_ORIGIN}}/o/{pool}/{logicalKey}
+GET {{PUBLIC_ORIGIN}}/f/{logicalKey}   # 默认池 (default) 简写</code></pre>
+        </div>
+        <ul class="bullet-list">
+          <li><strong>公开读取开关（默认关闭）</strong>：可在管理台「调度中心」按存储池独立开启/关闭 <code>公开读取</code>。开启后支持匿名访问并附带 <code>Cache-Control: public, max-age=3600, s-maxage=86400</code> 与 CORS 头，方便前置 CDN 边缘缓存加速。</li>
+          <li><strong>私有池读取</strong>：未开启公开读取的池访问 <code>/o/{pool}/{key}</code> 时须携带 <code>Authorization: Bearer r2k_...</code>，响应标记 <code>Cache-Control: private, no-store</code>，不经过 CDN 缓存。</li>
+          <li><strong>完整 HTTP 特性</strong>：原生透传 <code>Range</code>（返回 <code>206 Partial Content</code>）、<code>If-None-Match</code>（返回 <code>304 Not Modified</code>）、<code>ETag</code>、<code>Content-Type</code> 与 <code>HEAD</code> 请求。</li>
+        </ul>
+      </section>
+
+      <section id="auth">
+        <h2>外部服务 API Key 鉴权</h2>
+        <p>调用 <code>/v1/*</code> 接口（或读取私有存储池对象）需在 HTTP 请求头携带由管理台签发的 Bearer API Key：</p>
+        <div class="code-wrap">
+          <div class="code-head"><span>请求头示例</span><button class="copy-btn" data-copy="Authorization: Bearer r2k_your_api_key_here">复制</button></div>
+          <pre><code>Authorization: Bearer r2k_your_api_key_here</code></pre>
+        </div>
+        <p class="note">API Key 仅在管理台创建时展示一次明文，服务端仅保存其 SHA-256 哈希；支持按 <code>poolScope</code>（<code>*</code> 或单个池名）与 <code>read / write / delete</code> 权限精细隔离。</p>
+      </section>
+
+      <section id="api-endpoints">
+        <h2>REST API 参考（<code>/v1</code>）</h2>
+        <p>基础地址：<code>{{PUBLIC_ORIGIN}}</code>。完整机器可读规范见 <a href="/docs/openapi.json" target="_blank" rel="noopener">/docs/openapi.json</a>。</p>
+        <div class="table-wrap"><table>
+          <thead>
+            <tr><th>方法与路径</th><th>所需权限</th><th>说明</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>GET /healthz</code></td><td>公开</td><td>服务健康状态检查</td></tr>
+            <tr><td><code>GET /v1/pools</code></td><td><code>read</code></td><td>列出已授权的存储池总览、策略、主写账号与汇总可写余量</td></tr>
+            <tr><td><code>GET /v1/pools/:pool</code></td><td><code>read</code></td><td>查看指定存储池详情与各节点链路状态</td></tr>
+            <tr><td><code>POST /v1/pools/:pool/pick</code></td><td><code>read</code></td><td>模拟选号试算（不签发上传链接，不修改路由索引）</td></tr>
+            <tr><td><code>POST /v1/pools/:pool/put-url</code></td><td><code>write</code></td><td>自动选号签发 5 分钟 PUT 预签名链接，并登记逻辑键路由索引</td></tr>
+            <tr><td><code>POST /v1/pools/:pool/get-url</code></td><td><code>read</code></td><td>按逻辑键自动寻址并签发 5 分钟直连 R2 的 GET 预签名链接</td></tr>
+            <tr><td><code>GET /v1/pools/:pool/objects</code></td><td><code>read</code></td><td>媒体库多维检索：支持 <code>prefix</code> / <code>mediaType</code> / <code>tag</code> / <code>q</code> / <code>sha256</code> / <code>alias</code> / <code>sort</code> 与分页</td></tr>
+            <tr><td><code>GET /v1/pools/:pool/objects/meta?logicalKey=...</code></td><td><code>read</code></td><td>查询单个逻辑对象的完整索引元信息与 <code>publicUrl</code>（零 R2 请求）</td></tr>
+            <tr><td><code>PATCH /v1/pools/:pool/objects/meta</code></td><td><code>write</code></td><td>在线更新已索引对象的标签、宽高、时长、哈希或自定义 <code>metadata</code></td></tr>
+            <tr><td><code>POST /v1/pools/:pool/objects/batch</code></td><td><code>read</code></td><td>单次批量解析最多 100 个 <code>logicalKeys</code> 或 <code>sha256s</code>（画廊/播放列表一次渲染）</td></tr>
+            <tr><td><code>POST /v1/pools/:pool/objects/index</code></td><td><code>write</code></td><td>登记/导入存量 R2 对象到虚拟索引（无需重新上传文件）</td></tr>
+            <tr><td><code>GET /v1/pools/:pool/index/stats</code></td><td><code>read</code></td><td>媒体库索引聚合统计（按媒体类型、账号分布与 Top 50 热门标签）</td></tr>
+            <tr><td><code>DELETE /v1/pools/:pool/objects?logicalKey=...</code></td><td><code>delete</code></td><td>从物理 R2 桶删除对象并移除逻辑索引（锁写账号亦可删）</td></tr>
+          </tbody>
+        </table></div>
+
+        <h3>完整上传与读取流程示例（curl）</h3>
+        <div class="code-wrap">
+          <div class="code-head"><span>1. 申请自动调度 PUT 链接并上传文件</span><button class="copy-btn" data-copy-target="code-upload">复制</button></div>
+          <pre><code id="code-upload"># 第一步：向统一网关申请写入链接（自动避开 9 GB 锁写或余量不足账号）
+RESP=$(curl -sS -X POST "{{PUBLIC_ORIGIN}}/v1/pools/default/put-url" \
+  -H "Authorization: Bearer r2k_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{"logicalKey":"media/2026/demo.webp","sizeBytes":245760,"contentType":"image/webp"}')
+
+PUT_URL=$(echo "$RESP" | jq -r '.url')
+PUBLIC_URL=$(echo "$RESP" | jq -r '.publicUrl')
+
+# 第二步：将文件直传至 R2（不经过源站中转带宽）
+curl -sS -X PUT --data-binary @demo.webp "$PUT_URL"
+
+# 第三步：通过统一网关读取
+curl -I "$PUBLIC_URL"</code></pre>
+        </div>
+
+        <h3>JavaScript (fetch) 示例</h3>
+        <div class="code-wrap">
+          <div class="code-head"><span>Node.js / Edge Worker 调用示例</span><button class="copy-btn" data-copy-target="code-js">复制</button></div>
+          <pre><code id="code-js">const res = await fetch('{{PUBLIC_ORIGIN}}/v1/pools/default/put-url', {
+  method: 'POST',
+  headers: {
+    Authorization: 'Bearer ' + process.env.R2_API_KEY,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    logicalKey: 'assets/banner.png',
+    sizeBytes: fileBuffer.byteLength,
+    contentType: 'image/png',
+  }),
+});
+const { url, publicUrl, alias, bucket } = await res.json();
+await fetch(url, { method: 'PUT', body: fileBuffer });
+console.log('已写入', alias, bucket, '对外地址:', publicUrl);</code></pre>
+        </div>
+      </section>
+
+      <section id="media-library">
+        <h2>媒体库索引与请求指南</h2>
+        <p>面向图库、壁纸站、音视频库等媒体项目，系统在本地 SQLite 建立了复合索引（按 <code>pool + updatedAt</code>、<code>pool + mediaType + updatedAt</code>、<code>pool + sha256</code> 与独立标签表 <code>pool + tag</code>），无需遍历多个 R2 桶即可毫秒级检索与分发。</p>
+
+        <h3>建议的存储池与目录约定</h3>
+        <ul class="bullet-list">
+          <li><strong>独立分组隔离</strong>：在管理台将媒体库专用 R2 账号加入独立分组（例如 <code>poolGroup = "media"</code>），开启该池的「公开读取」供前置 CDN 缓存分发，不影响其他业务桶。</li>
+          <li><strong>分层逻辑键</strong>：推荐按用途分层命名，如原图 <code>orig/2026/11/abc.webp</code>、缩略图 <code>thumb/2026/11/abc.webp</code>、视频 <code>video/2026/11/clip.mp4</code>，并在 <code>metadata</code> 中记录关联关系（如 <code>{"thumbKey":"thumb/2026/11/abc.webp","album":"旅行"}</code>）。</li>
+          <li><strong>零回源开销直传</strong>：上传始终通过 <code>put-url</code> 直传至被调度的 R2 桶，读取通过 <code>{{PUBLIC_ORIGIN}}/o/media/{logicalKey}</code> 分发（视频/音频支持 <code>Range: bytes=...</code> 拖动播放返回 <code>206</code>）。</li>
+        </ul>
+
+        <h3>1. 媒体入库（含 SHA-256 去重秒传与元数据索引）</h3>
+        <div class="code-wrap">
+          <div class="code-head"><span>POST /v1/pools/media/put-url（开启 dedupe 去重）</span><button class="copy-btn" data-copy-target="code-media-put">复制</button></div>
+          <pre><code id="code-media-put">curl -sS -X POST "{{PUBLIC_ORIGIN}}/v1/pools/media/put-url" \
+  -H "Authorization: Bearer r2k_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "logicalKey": "orig/2026/11/sunset.webp",
+    "sizeBytes": 1843200,
+    "contentType": "image/webp",
+    "mediaType": "image",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "width": 3840,
+    "height": 2160,
+    "tags": ["wallpaper", "4k", "sunset"],
+    "metadata": {"album": "2026-autumn", "thumbKey": "thumb/2026/11/sunset.webp"},
+    "dedupe": true
+  }'
+
+# 若同池已存在相同 sha256，响应返回 {"deduplicated": true, "publicUrl": "...", "existing": {...}}
+# 否则返回 {"deduplicated": false, "url": "<5分钟PUT链接>", "publicUrl": "{{PUBLIC_ORIGIN}}/o/media/orig/2026/11/sunset.webp", ...}</code></pre>
+        </div>
+
+        <h3>2. 多维索引检索（分类 / 标签 / 目录 / 关键词 / 哈希 / 排序）</h3>
+        <div class="code-wrap">
+          <div class="code-head"><span>GET /v1/pools/media/objects 多条件筛选</span><button class="copy-btn" data-copy-target="code-media-query">复制</button></div>
+          <pre><code id="code-media-query"># 按媒体类型 + 标签 + 前缀 + 最新倒序分页检索
+curl -sS "{{PUBLIC_ORIGIN}}/v1/pools/media/objects?prefix=orig/&mediaType=image&tag=4k&sort=updated_desc&limit=40&offset=0" \
+  -H "Authorization: Bearer r2k_your_api_key"
+
+# 按关键词检索（匹配 logicalKey 与 metadata JSON）
+curl -sS "{{PUBLIC_ORIGIN}}/v1/pools/media/objects?q=autumn&mediaType=image" \
+  -H "Authorization: Bearer r2k_your_api_key"
+
+# 按 SHA-256 精确查重
+curl -sS "{{PUBLIC_ORIGIN}}/v1/pools/media/objects?sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" \
+  -H "Authorization: Bearer r2k_your_api_key"</code></pre>
+        </div>
+
+        <h3>3. 批量解析画廊 / 在线改标签 / 聚合统计 / 存量迁移</h3>
+        <div class="code-wrap">
+          <div class="code-head"><span>画廊批量解析、元信息更新与聚合统计</span><button class="copy-btn" data-copy-target="code-media-batch">复制</button></div>
+          <pre><code id="code-media-batch"># 批量解析最多 100 个逻辑键或 sha256，一次拿到完整元数据与 publicUrl
+curl -sS -X POST "{{PUBLIC_ORIGIN}}/v1/pools/media/objects/batch" \
+  -H "Authorization: Bearer r2k_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{"logicalKeys":["orig/2026/11/sunset.webp","thumb/2026/11/sunset.webp"]}'
+
+# 在线更新标签或自定义 metadata（无需重传文件）
+curl -sS -X PATCH "{{PUBLIC_ORIGIN}}/v1/pools/media/objects/meta" \
+  -H "Authorization: Bearer r2k_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{"logicalKey":"orig/2026/11/sunset.webp","tags":["wallpaper","4k","featured"]}'
+
+# 获取媒体库侧栏统计（按 image/video/audio 分布、各 R2 账号落盘分布、Top 50 标签）
+curl -sS "{{PUBLIC_ORIGIN}}/v1/pools/media/index/stats" \
+  -H "Authorization: Bearer r2k_your_api_key"
+
+# 存量 R2 对象直接登记进索引（迁移既有媒体库，无需搬运文件）
+curl -sS -X POST "{{PUBLIC_ORIGIN}}/v1/pools/media/objects/index" \
+  -H "Authorization: Bearer r2k_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{"logicalKey":"orig/legacy/001.jpg","alias":"node-1","bucket":"media-b1","objectKey":"legacy/001.jpg","sizeBytes":512000,"mediaType":"image","tags":["legacy"]}'</code></pre>
+        </div>
+      </section>
+
+      <section id="playground">
+        <h2>命令生成器</h2>
+        <p>输入存储池、逻辑键与预估大小，快速生成对应的 <code>curl</code> 调度命令：</p>
+        <form id="gen-form" class="gen-form">
+          <label>存储池<input name="pool" value="default" placeholder="default"></label>
+          <label>逻辑键<input name="key" value="media/2026/sample.webp" placeholder="media/demo.webp"></label>
+          <label>预估大小 (字节)<input name="size" type="number" min="0" value="1048576"></label>
+          <label>MIME 类型<input name="ctype" value="image/webp" placeholder="可选"></label>
+        </form>
+        <div class="code-wrap">
+          <div class="code-head"><span>生成的 curl 命令</span><button class="copy-btn" data-copy-target="gen-output">复制</button></div>
+          <pre><code id="gen-output"></code></pre>
+        </div>
+      </section>
+
+      <section id="errors">
+        <h2>常见 HTTP 状态码</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>状态码</th><th>含义与建议处理</th></tr></thead>
+          <tbody>
+            <tr><td><code>400</code></td><td>参数格式无效（如存储池名、逻辑键含 <code>..</code> 或大小非法）。</td></tr>
+            <tr><td><code>401</code></td><td>缺少或无效的 <code>Authorization: Bearer r2k_...</code> API Key。</td></tr>
+            <tr><td><code>403</code></td><td>API Key 缺少对应权限（<code>read/write/delete</code>）或不在授权 <code>poolScope</code> 内。</td></tr>
+            <tr><td><code>404</code></td><td>逻辑对象不存在，或目标存储池尚未配置账号。</td></tr>
+            <tr><td><code>423</code></td><td>没有可用节点，且至少一个已启用节点达到 9.9 GB 写锁线。</td></tr>
+            <tr><td><code>507</code></td><td>池内没有通过实时容量校验且能容纳本次 <code>sizeBytes</code> 的可用节点。</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section id="mcp">
+        <h2>本地 Agent MCP 工具</h2>
+        <p>在部署主机上可直接将 R2 管理器注册为 Stdio MCP Server（无需 API Key，直接使用本机数据目录权限）：</p>
+        <div class="code-wrap">
+          <div class="code-head"><span>MCP 注册示例</span><button class="copy-btn" data-copy="codex mcp add r2-manager -- /path/to/r2-manager/deploy/mcp">复制</button></div>
+          <pre><code>codex mcp add r2-manager -- /path/to/r2-manager/deploy/mcp</code></pre>
+        </div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>工具名</th><th>分类</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td><code>r2_accounts</code></td><td>账号</td><td>列出账号别名、默认桶、调度配置与缓存余量/锁写状态</td></tr>
+            <tr><td><code>r2_capacity</code></td><td>账号</td><td>实时或缓存查询单个/全部账号用量、安全可写余量与告警状态</td></tr>
+            <tr><td><code>r2_test</code></td><td>账号</td><td>验证指定账号连接与桶读取权限</td></tr>
+            <tr><td><code>r2_buckets</code></td><td>账号</td><td>列出账号下有权限查看的桶</td></tr>
+            <tr><td><code>r2_objects</code></td><td>账号</td><td>按前缀分页列出指定桶对象</td></tr>
+            <tr><td><code>r2_object_url</code></td><td>账号</td><td>签发单账号 5 分钟 GET/PUT 预签名链接（满 9 GB 锁定 PUT）</td></tr>
+            <tr><td><code>r2_pool_status</code></td><td>存储池</td><td>查看虚拟存储池总览、当前主写账号、策略与近期调度日志</td></tr>
+            <tr><td><code>r2_pool_config</code></td><td>存储池</td><td>切换存储池策略（<code>sequential</code> / <code>most_free</code>）</td></tr>
+            <tr><td><code>r2_pool_put_url</code></td><td>存储池</td><td>按池策略自动选号生成 PUT 链接并登记逻辑路由</td></tr>
+            <tr><td><code>r2_pool_get_url</code></td><td>存储池</td><td>按逻辑键自动寻址生成 GET 下载链接</td></tr>
+            <tr><td><code>r2_pool_objects</code></td><td>存储池</td><td>多维索引查询池内逻辑对象（前缀、媒体类型、标签、关键词、SHA-256、排序）</td></tr>
+            <tr><td><code>r2_pool_index_stats</code></td><td>存储池</td><td>查询存储池媒体库聚合统计（媒体类型、落盘账号分布与热门标签）</td></tr>
+            <tr><td><code>r2_pool_index_register</code></td><td>存储池</td><td>将存量 R2 对象直接登记导入逻辑索引</td></tr>
+            <tr><td><code>r2_pool_delete</code></td><td>存储池</td><td>按逻辑键删除物理 R2 对象并移除路由索引</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
